@@ -375,9 +375,7 @@ class AbacusParser(Parser):
             # Keep the full STRU kind label (``U_sz`` / ``U_dzp``) as the
             # StructureData kind name while deriving the chemical symbol from
             # its leading element; the input generator maps pseudos by kind.
-            node.append_atom(
-                position=pos, symbols=_element_symbol(label), name=label
-            )
+            node.append_atom(position=pos, symbols=_element_symbol(label), name=label)
         return node
 
     def check_include_node(self, name: str):

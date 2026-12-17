@@ -394,9 +394,7 @@ def test_parser_returns_ionic_not_converged_with_structure_output(calc_with_retr
     assert "misc" not in parser.outputs
 
 
-def test_parser_preserves_mixed_kind_labels_in_relaxed_structure(
-    calc_with_retrieved, tmp_path
-):
+def test_parser_preserves_mixed_kind_labels_in_relaxed_structure(calc_with_retrieved, tmp_path):
     """The relaxed structure keeps U_sz/U_dzp kind names (not bare U)."""
     file_path = tmp_path / "pw_relax_mixed_kinds"
     _write_retrieved_tree(
@@ -442,9 +440,7 @@ def test_parser_preserves_mixed_kind_labels_in_relaxed_structure(
         )
     )
 
-    node = calc_with_retrieved(
-        str(file_path), parameters={"input": {"calculation": "cell-relax"}}
-    )
+    node = calc_with_retrieved(str(file_path), parameters={"input": {"calculation": "cell-relax"}})
     parser = AbacusParser(node)
     exit_code = parser.parse()
 
