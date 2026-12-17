@@ -173,6 +173,43 @@ def test_stru_parser(data_folder):
     np.testing.assert_allclose(positions[0], [0.0, 0.0, 13.1571816610])
 
 
+def test_stru_parser_preserves_kind_labels(tmp_path):
+    """Mixed-basis STRU labels like U_sz/U_dzp must not be truncated."""
+    stru = tmp_path / "STRU"
+    stru.write_text(
+        "\n".join(
+            [
+                "ATOMIC_SPECIES",
+                "U_sz 238.0289 U.upf upf201",
+                "U_dzp 238.0289 U.upf upf201",
+                "",
+                "LATTICE_CONSTANT",
+                "1.889726125457828",
+                "",
+                "LATTICE_VECTORS",
+                "5.0 0.0 0.0",
+                "0.0 5.0 0.0",
+                "0.0 0.0 5.0",
+                "",
+                "ATOMIC_POSITIONS",
+                "Direct",
+                "",
+                "U_sz",
+                "0.0",
+                "2",
+                "0.0 0.0 0.0 m 0 0 0",
+                "0.5 0.5 0.5 m 0 0 0",
+                "U_dzp",
+                "0.0",
+                "1",
+                "0.25 0.25 0.25 m 1 1 1",
+            ]
+        )
+    )
+    _cell, _positions, species = StruParser(stru).parse()
+    assert species == ["U_sz", "U_sz", "U_dzp"]
+
+
 def test_parse_notifications():
     parser = AbacusRawParser(
         StringIO(

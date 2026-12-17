@@ -52,6 +52,12 @@ RELAX_RUN_TYPES = {"relax", "cell-relax", "md"}
 SCF_CONVERGENCE_CHECK_RUN_TYPES = {"scf", "relax", "cell-relax"}
 
 
+def _element_symbol(label: str) -> str:
+    """Chemical symbol from a STRU kind label (``U_sz`` -> ``U``)."""
+    match = re.match(r"^([A-Z][a-z]?)", label)
+    return match.group(1) if match else label
+
+
 class AbacusParser(Parser):
     """
     Parser class for parsing output of calculation.
@@ -100,6 +106,34 @@ class AbacusParser(Parser):
         # Parse the calculation task output file
         main_log = next(filter(lambda x: "running_" in x, expected_files))
         misc_results = {}
+        if main_log in missing:
+            # ABACUS never wrote its log — in practice a failed launch
+            # (``srun: fatal: Can't find plugin for select/cons_tres``, a
+            # missing pseudopotential, a broken module environment, …) or a
+            # job killed before the first write.  Return a proper exit code
+            # and quote the scheduler's stderr instead of letting
+            # ``output_folder.open`` raise FileNotFoundError: that turns the
+            # calculation into an opaque `Excepted` and the WorkChain then
+            # only says "the sub process excepted", hiding the real cause.
+            try:  # ``attributes.get`` raises AttributeError when unset
+                scheduler_stderr = self.node.base.attributes.get("scheduler_stderr")
+            except AttributeError:
+                scheduler_stderr = None
+            scheduler_stderr = scheduler_stderr or "_scheduler-stderr.txt"
+            hint = ""
+            try:
+                with output_folder.open(scheduler_stderr, "r") as fhandle:
+                    lines = [line.strip() for line in fhandle.read().strip().splitlines() if line.strip()]
+                if lines:
+                    hint = " Scheduler stderr (last lines): " + " | ".join(lines[-3:])
+            except (FileNotFoundError, OSError):
+                pass
+            self.logger.error(
+                f"{main_log} was not produced by ABACUS — the run failed before writing any "
+                f"output. Missing files: {missing}.{hint}"
+            )
+            return self.exit_codes.ERROR_MISSING_OUTPUT_FILES
+
         with output_folder.open(main_log, "r") as fhandle:
             raw_parser = AbacusRawParser(fhandle)
         misc_results.update(raw_parser.parse())
@@ -337,8 +371,13 @@ class AbacusParser(Parser):
             parser = StruParser(fhandle)
             cell, positions, species = parser.parse_structure()
         node = orm.StructureData(cell=cell)
-        for pos, symbol in zip(positions, species):
-            node.append_atom(position=pos, symbols=symbol)
+        for pos, label in zip(positions, species):
+            # Keep the full STRU kind label (``U_sz`` / ``U_dzp``) as the
+            # StructureData kind name while deriving the chemical symbol from
+            # its leading element; the input generator maps pseudos by kind.
+            node.append_atom(
+                position=pos, symbols=_element_symbol(label), name=label
+            )
         return node
 
     def check_include_node(self, name: str):
@@ -382,7 +421,7 @@ class AbacusParser(Parser):
                 cell, positions, species = parser.parse_structure()
             cell_list.append(cell)
             positions_list.append(positions)
-            symbols_list.append(species)
+            symbols_list.append([_element_symbol(label) for label in species])
         traj = orm.TrajectoryData()
         traj.set_trajectory(symbols=symbols_list[0], cells=np.array(cell_list), positions=np.array(positions_list))
         # Set additional data
