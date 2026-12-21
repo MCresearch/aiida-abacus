@@ -394,6 +394,69 @@ def test_parser_returns_ionic_not_converged_with_structure_output(calc_with_retr
     assert "misc" not in parser.outputs
 
 
+def test_parser_preserves_mixed_kind_labels_in_relaxed_structure(calc_with_retrieved, tmp_path):
+    """The relaxed structure keeps U_sz/U_dzp kind names (not bare U)."""
+    file_path = tmp_path / "pw_relax_mixed_kinds"
+    _write_retrieved_tree(
+        file_path,
+        "cell-relax",
+        "\n".join(
+            [
+                " EFERMI = 1.23 eV",
+                " NBANDS = 8",
+                " Relaxation is not converged",
+                " Total  Time  :  1.0 s",
+            ]
+        ),
+    )
+    (file_path / "OUT.aiida" / "STRU_ION_D").write_text(
+        "\n".join(
+            [
+                "ATOMIC_SPECIES",
+                "U_sz 238.0289 U.upf upf201",
+                "U_dzp 238.0289 U.upf upf201",
+                "",
+                "LATTICE_CONSTANT",
+                "1.889726125457828",
+                "",
+                "LATTICE_VECTORS",
+                "5.0 0.0 0.0",
+                "0.0 5.0 0.0",
+                "0.0 0.0 5.0",
+                "",
+                "ATOMIC_POSITIONS",
+                "Direct",
+                "",
+                "U_sz",
+                "0.0",
+                "2",
+                "0.0 0.0 0.0 m 0 0 0",
+                "0.5 0.5 0.5 m 0 0 0",
+                "U_dzp",
+                "0.0",
+                "1",
+                "0.25 0.25 0.25 m 1 1 1",
+            ]
+        )
+    )
+
+    node = calc_with_retrieved(str(file_path), parameters={"input": {"calculation": "cell-relax"}})
+    parser = AbacusParser(node)
+    exit_code = parser.parse()
+
+    assert exit_code is not None
+    assert exit_code.status == 303
+    structure = parser.outputs["structure"]
+    assert set(structure.get_kind_names()) == {"U_sz", "U_dzp"}
+    assert len(structure.sites) == 3
+    for name in structure.get_kind_names():
+        assert structure.get_kind(name).symbol == "U"
+    counts = {name: 0 for name in structure.get_kind_names()}
+    for site in structure.sites:
+        counts[site.kind_name] += 1
+    assert counts == {"U_sz": 2, "U_dzp": 1}
+
+
 def test_parser_returns_missing_output_files(calc_with_retrieved, tmp_path):
     file_path = tmp_path / "pw_relax_missing_final_structure"
     _write_retrieved_tree(
@@ -743,3 +806,29 @@ def test_parser_exposes_total_time_in_seconds(parser_with_retrieved):
 
     assert misc["total_time"] == 2.0
     assert misc["total_time_unit"] == "s"
+
+
+def test_parser_missing_main_log_returns_exit_code(calc_with_retrieved, tmp_path):
+    """A run that never wrote its log must not turn into an `Excepted`.
+
+    Regression: ``parse`` opened ``OUT.aiida/running_scf.log``
+    unconditionally, so a calculation killed at launch — e.g. the cluster
+    returning ``srun: fatal: Can't find plugin for select/cons_tres`` —
+    raised FileNotFoundError.  The CalcJob then ended up EXCEPTED and the
+    WorkChain only reported "the sub process excepted", hiding the cause.
+    It must instead return ERROR_MISSING_OUTPUT_FILES and quote the
+    scheduler's stderr.
+    """
+    tree = tmp_path / "no_log"
+    tree.mkdir()
+    (tree / "abacus_output").write_text("")
+    (tree / "_scheduler-stderr.txt").write_text(
+        "Loading mkl/2023.1.0\nsrun: fatal: Can't find plugin for select/cons_tres\n"
+    )
+
+    node = calc_with_retrieved(str(tree), {"input": {"calculation": "scf"}})
+    parser = AbacusParser(node)
+    exit_code = parser.parse()
+
+    assert exit_code is not None, "缺少 running_scf.log 时必须返回退出码而不是抛异常"
+    assert exit_code.status == 300, f"expected ERROR_MISSING_OUTPUT_FILES (300), got {exit_code.status}"

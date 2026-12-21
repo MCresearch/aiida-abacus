@@ -660,7 +660,10 @@ class StruParser(BaseRawParser):
             for i in range(int(current_natoms)):
                 tokens = pos_block[p + 3 + i].split()
                 positions.append([float(value) for value in tokens[:3]])
-                species.append(re.match(r"^([A-Za-z]+)", current_specie).group(1))
+                # Preserve the full kind label: mixed-basis STRU files use
+                # labels such as ``U_sz`` / ``U_dzp`` and the input generator
+                # looks pseudopotentials/orbitals up by that same name.
+                species.append(current_specie.strip())
             p += 3 + int(current_natoms)
         positions = np.array(positions)
         # Lattice vectors in angstrom
